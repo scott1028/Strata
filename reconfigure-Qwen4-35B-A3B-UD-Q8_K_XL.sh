@@ -148,12 +148,23 @@ fi
 
 jobs=$(nproc)
 
+need_strata_build=0
 if (( force_build )) || [[ ! -x terminal/engine/strata ]]; then
+  need_strata_build=1
+fi
+need_vision_build=0
+if (( force_build )) || [[ ! -x terminal/engine/strata-vision ]] || ! grep -q '^STRATA_VISION_CUDA:BOOL=ON$' build-vision/CMakeCache.txt 2>/dev/null; then
+  need_vision_build=1
+fi
+if (( need_strata_build || need_vision_build )); then
   cuda_arch=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n 1 | tr -d '[:space:].')
   if [[ ! "$cuda_arch" =~ ^[0-9]+$ ]]; then
     printf 'Failed to detect GPU compute capability via nvidia-smi\n' >&2
     exit 1
   fi
+fi
+
+if (( need_strata_build )); then
   # Build strata only; strata-device fails to link on qwen4-opt.
   cmake -S engine -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DSTRATA_ENABLE_CUDA=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_BUILD_TESTS=OFF \
@@ -164,8 +175,11 @@ if (( force_build )) || [[ ! -x terminal/engine/strata ]]; then
   install -m 755 build-q4lite/strata terminal/engine/strata
 fi
 
-if (( force_build )) || [[ ! -x terminal/engine/strata-vision ]]; then
-  cmake -S terminal/tools/vision -B build-vision -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_PORTABLE=OFF
+if (( need_vision_build )); then
+  cmake -S terminal/tools/vision -B build-vision -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DSTRATA_PORTABLE=OFF -DSTRATA_VISION_CUDA=ON \
+    -DCMAKE_CUDA_ARCHITECTURES="$cuda_arch" \
+    -DCUDAToolkit_ROOT="$cuda_root" -DCMAKE_CUDA_COMPILER="$cuda_root/bin/nvcc"
   cmake --build build-vision --target strata-vision -j "$jobs"
   mkdir -p -- terminal/engine
   install -m 755 build-vision/bin/strata-vision terminal/engine/strata-vision
@@ -274,7 +288,6 @@ fi
   "$mtp_rt_dir" \
   "$mmproj" \
   "$port" \
-  "$jobs" \
   "$supports_vram_reserve" <<'PY'
 import json
 import os
@@ -292,7 +305,6 @@ from pathlib import Path
     mtp_rt_dir,
     mmproj,
     port_arg,
-    jobs_arg,
     vram_reserve_arg,
 ) = sys.argv[1:]
 
@@ -304,16 +316,22 @@ args = [
     "--ple-io", "ram",
     "--expert-profile", profile_bin,
     "--expert-cache", "auto",
-    "--prefill", "auto",
-    "--spec", "2",
+    "--prefill", "32768",
+    "--no-prefill-borrow",
+    "--spec", "4",
     "--spec-min-p", "0.5",
     "--mtp", mtp_rt_dir,
     "--max-context", "1048576",
-    "--kv", "int8",
+    "--rope-scaling", "yarn",
+    "--rope-scale", "4",
+    "--kv", "fp16",
+    "--conversation-cache-mib", "28672",
+    "--conversation-cache-slots", "12",
+    "--conversation-cache-min-tokens", "1024",
     "--vision",
 ]
 if vram_reserve_arg == "1":
-    args.extend(["--vram-reserve-mib", "700"])
+    args.extend(["--vram-reserve-mib", "2560"])
 
 lib_dirs = [
     path for path in (f"{cuda_root}/bin", f"{cuda_root}/lib64")
@@ -339,14 +357,17 @@ config = {
     "env": {
         "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
         "STRATA_NO_ARENA_THP": "1",
+        "STRATA_Q8_PACKED": "1",
+        "STRATA_PF_MXFP8_MOE": "1",
+        "STRATA_SMALL_UNR": "3",
+        "STRATA_SPEC_COST": "1",
     },
     "vision": {
         "exe": f"{checkout_dir}/terminal/engine/strata-vision",
         "mmproj": mmproj,
         "model": trunk_gguf,
-        "gpu": False,
+        "gpu": True,
         "max_tokens": 1024,
-        "threads": int(jobs_arg),
     },
 }
 
