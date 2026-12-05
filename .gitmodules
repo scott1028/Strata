@@ -2,3 +2,7 @@
 	path = Strata-alesha-pro-qwen4-35b-a3b
 	url = https://github.com/alesha-pro/Strata.git
 	branch = qwen4-opt
+[submodule "Strata-alesha-pro-looped-qwen4exp"]
+	path = Strata-alesha-pro-looped-qwen4exp
+	url = https://github.com/alesha-pro/Strata.git
+	branch = feat/looped-qwen4exp
