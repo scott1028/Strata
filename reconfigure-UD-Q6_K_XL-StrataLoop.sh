@@ -1,23 +1,53 @@
 #!/usr/bin/env bash
 # Repository: https://github.com/alesha-pro/Strata/tree/feat/looped-qwen4exp
-# Checkout: ~/workspace/StrataLoop
+# Submodule: ./Strata-alesha-pro-looped-qwen4exp
 set -euo pipefail
 
-reconfigure_script=$(realpath -e -- "${BASH_SOURCE[0]}")
-launcher_dir=$(dirname -- "$reconfigure_script")
-prepare_script="$launcher_dir/prepare-strataloop.sh"
-if [[ ! . -ef "$HOME/workspace/StrataLoop" ]]; then
-  exec bash "$prepare_script" "$reconfigure_script" "$@"
+# Step 0: Ensure submodule is initialized and ready.
+launcher_dir=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")
+submodule_path=Strata-alesha-pro-looped-qwen4exp
+submodule_url=https://github.com/alesha-pro/Strata.git
+submodule_branch=feat/looped-qwen4exp
+checkout_dir="$launcher_dir/$submodule_path"
+
+if git -C "$launcher_dir" config --file .gitmodules --get "submodule.${submodule_path}.path" >/dev/null 2>&1; then
+  if [[ ! -e "$checkout_dir/.git" || ! -x "$checkout_dir/setup.sh" || ! -d "$checkout_dir/terminal" ]]; then
+    git -C "$launcher_dir" submodule sync -- "$submodule_path"
+    git -C "$launcher_dir" submodule update --init -- "$submodule_path"
+  fi
+else
+  git -C "$launcher_dir" submodule add -b "$submodule_branch" "$submodule_url" "$submodule_path"
+  git -C "$launcher_dir" submodule absorbgitdirs "$submodule_path"
 fi
 
-cd -- terminal
+if [[ ! -e "$checkout_dir/.git" || ! -x "$checkout_dir/setup.sh" || ! -d "$checkout_dir/terminal" ]]; then
+  printf 'Submodule checkout is incomplete at %s\n' "$checkout_dir" >&2
+  exit 1
+fi
+
+store_checkout_file() {
+  local checkout_file="$checkout_dir/$1"
+  local stored_file
+  stored_file=$(realpath -m -- "$2")
+  if [[ -f "$checkout_file" && ! -L "$checkout_file" && ! "$checkout_file" -ef "$stored_file" ]]; then
+    mkdir -p -- "$(dirname -- "$stored_file")"
+    mv -T -- "$checkout_file" "$stored_file"
+  fi
+  stored_file=$(realpath -e -- "$stored_file")
+  if [[ ! "$stored_file" -ef "$checkout_file" ]]; then
+    mkdir -p -- "$(dirname -- "$checkout_file")"
+    ln -sfnT -- "$stored_file" "$checkout_file"
+  fi
+}
+
+cd -- "$checkout_dir/terminal"
 
 config_name=strata-unsloth-ud-q6_k_xl.json
 run_name=run-unsloth-ud-q6_k_xl.sh
 stored_config="$launcher_dir/${config_name%.json}-StrataLoop.json"
 stored_run="$launcher_dir/${run_name%.sh}-StrataLoop.sh"
 if [[ -f "$stored_config" && ! -e "$config_name" ]]; then
-  bash "$prepare_script" --store "terminal/$config_name" "$stored_config"
+  store_checkout_file "terminal/$config_name" "$stored_config"
 fi
 
 data_dir=/media/T710_Data_ntfs/StrataLoop-data
@@ -48,6 +78,8 @@ fi
   --data-dir "$data_dir" \
   --gguf-dir /media/T710_Data_ntfs/models/unsloth/Qwen3.8-Flash-Next-GGUF \
   --api-key 0908705265
+# setup.sh backs up the previous config; drop it to keep the submodule clean.
+rm -f -- "$config_name.bak"
 
 .venv/bin/python - "$config_name" "$adapter" "$model_repo" <<'PY'
 import json
@@ -66,6 +98,6 @@ user_args.stamp(config)
 atomic.write_text(config_path, json.dumps(config, indent=1) + "\n")
 PY
 
-bash "$prepare_script" --store "terminal/$config_name" "$stored_config"
-bash "$prepare_script" --store "terminal/$run_name" "$stored_run"
+store_checkout_file "terminal/$config_name" "$stored_config"
+store_checkout_file "terminal/$run_name" "$stored_run"
 exec "./$run_name"
