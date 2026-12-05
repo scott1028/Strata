@@ -1,4 +1,4 @@
-[submodule "alesha-pro-Strata"]
-	path = alesha-pro-Strata
+[submodule "Strata-alesha-pro-qwen4-35b-a3b"]
+	path = Strata-alesha-pro-qwen4-35b-a3b
 	url = https://github.com/alesha-pro/Strata.git
 	branch = qwen4-opt

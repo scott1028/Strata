@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Repository: https://github.com/alesha-pro/Strata/tree/qwen4-opt
-# Submodule: ./alesha-pro-Strata
+# Submodule: ./Strata-alesha-pro-qwen4-35b-a3b
 set -euo pipefail
 
 no_start=0
@@ -47,7 +47,7 @@ fi
 
 # Step 0: Ensure submodule is initialized and ready.
 launcher_dir=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")
-submodule_path=alesha-pro-Strata
+submodule_path=Strata-alesha-pro-qwen4-35b-a3b
 submodule_url=https://github.com/alesha-pro/Strata.git
 submodule_branch=qwen4-opt
 checkout_dir="$launcher_dir/$submodule_path"
