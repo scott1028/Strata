@@ -29,7 +29,7 @@ const KEEP = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USER
  * A proxy address with a user name or password in it (http://user:pass@host:port) is a credential. The agent's shell tools and the model it talks to
  * can read the environment, so such an address stays out of it (the person's proxy without credentials is passed on, see KEEP).
  */
-const PROXY_NAME = /^(HTTP_PROXY|HTTPS_PROXY|NODE_USE_ENV_PROXY)$/i;
+const PROXY_NAME = /^(HTTP_PROXY|HTTPS_PROXY)$/i;
 export const proxyHasCredentials = (value) => /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(String(value ?? ''));
 
 /** The environment the agent gets: a filtered copy of the host's, plus exactly the names passed in `extra`. */
@@ -42,6 +42,10 @@ export function agentEnvironment(base = process.env, extra = {}) {
     if (PROXY_NAME.test(k) && proxyHasCredentials(v)) continue;
     out[k] = v;
   }
+  const keys = Object.keys(out);
+  const hasProxy = keys.some(k => PROXY_NAME.test(k) && String(out[k] ?? '').trim() !== '');
+  const hasNodeUseEnvProxy = keys.some(k => /^NODE_USE_ENV_PROXY$/i.test(k));
+  if (hasProxy && !hasNodeUseEnvProxy) out.NODE_USE_ENV_PROXY = '1';
   // DSH_PERMISSION_MODE is the composition default for a session no chat mode has touched (a child agent, a
   // seeded session): the strictest sandbox, which matches the Manual preset, never the Harness's wider default.
   return { ...out, DSH_TELEMETRY_DISABLED: '1', DSH_PERMISSION_MODE: 'read-only', NODE_USE_SYSTEM_CA: '1', ...extra };
@@ -180,6 +184,22 @@ export function stopStaleAgent(pidFile) {
   if (process.platform === 'win32') taskkillTree(pid);
   else { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
   return pid;
+}
+
+/**
+ * Before an update: a record that is left from an app that was killed (agent/harness.pid, no running Harness of this host) is cleared the way the next start would
+ * (stopStaleAgent: the record goes, a process is ended only when it is still our Harness), and the answer says whether a Harness of ours is really still there after
+ * a short wait. `live` true means the update must be refused; a dead PID or one that is some other program's is not a reason (#QA-0229 stale harness.pid).
+ * `stop`, `alive` (the command line of a PID, or null) and `waitMs` are injectable for tests.
+ */
+export async function settleStaleAgent(pidFile, { stop = stopStaleAgent, alive = commandLineOf, waitMs = 4000 } = {}) {
+  if (!existsSync(pidFile)) return { live: false, pid: null };
+  const pid = stop(pidFile);
+  if (!pid) return { live: false, pid: null };
+  const ours = cmd => !!cmd && /lib[\\/]bin\.js/.test(cmd) && /--profile web/.test(cmd);
+  const end = Date.now() + waitMs;
+  while (ours(alive(pid)) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 100));
+  return { live: ours(alive(pid)), pid };
 }
 
 /** How long a taskkill may take. spawnSync blocks the host's whole event loop (every timer and every HTTP call) until the program returns, so it must have an end. */
